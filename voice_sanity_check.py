@@ -20,13 +20,19 @@ def analyze(path: str) -> None:
     if x.ndim > 1:
         x = x.mean(axis=1)
     n = len(x)
+    if n < 256:  # too short to analyse (< ~16 ms)
+        print(f"{path.split('/')[-1]:42s} {n/sr:6.2f}s -> TOO SHORT TO ANALYSE")
+        return
     rms = float(np.sqrt(np.mean(x ** 2)) + 1e-12)
     rms_db = 20 * np.log10(rms)
     zc = float(np.mean(np.abs(np.diff(np.signbit(x).astype(np.int8)))))
     # spectral flatness (geometric vs arithmetic mean of power spectrum)
     f = np.abs(np.fft.rfft(x * np.hanning(n)))[1:]
-    p = f ** 2 + 1e-12
-    flat = float(np.exp(np.mean(np.log(p))) / np.mean(p))
+    if f.size:
+        p = f ** 2 + 1e-12
+        flat = float(np.exp(np.mean(np.log(p))) / np.mean(p))
+    else:
+        flat = 0.0
     # pitch strength via autocorrelation in 60-400 Hz band
     seg = x[int(sr * 0.5): int(sr * 0.5) + sr]  # 1s from 0.5s
     if len(seg) < sr // 2:
@@ -34,15 +40,18 @@ def analyze(path: str) -> None:
     seg = seg - seg.mean()
     ac = np.correlate(seg, seg, "full")[len(seg) - 1:]
     ac = ac / (ac[0] + 1e-12)
-    lo, hi = int(sr / 400), int(sr / 60)
-    pitch = float(np.max(ac[lo:hi])) if hi < len(ac) else 0.0
-    # syllable-rate: envelope modulation
-    env = np.abs(x[int(sr):])  # skip 1s
+    lo, hi = int(sr / 400), min(int(sr / 60), len(ac))
+    pitch = float(np.max(ac[lo:hi])) if hi > lo else 0.0
+    # syllable-rate: envelope modulation (skip 1s lead-in; short clips use the whole file)
+    env = np.abs(x[int(sr):]) if n > int(sr) + 8 else np.abs(x)
     env = env - env.mean()
-    fm = np.abs(np.fft.rfft(env * np.hanning(len(env))))
-    freqs = np.fft.rfftfreq(len(env), 1 / sr)
-    band = (freqs >= 2) & (freqs <= 8)
-    syl = float(np.max(fm[band]) / (np.mean(fm) + 1e-12)) if band.any() else 0.0
+    if env.size >= 8:
+        fm = np.abs(np.fft.rfft(env * np.hanning(len(env))))
+        freqs = np.fft.rfftfreq(len(env), 1 / sr)
+        band = (freqs >= 2) & (freqs <= 8)
+        syl = float(np.max(fm[band]) / (np.mean(fm) + 1e-12)) if band.any() else 0.0
+    else:
+        syl = 0.0
     verdict = "SPEECH-LIKE" if (zc < 0.20 and flat < 0.35 and pitch > 0.2) else "SUSPECT/NOISE?"
     print(f"{path.split('/')[-1]:42s} {len(x)/sr:6.2f}s rms={rms_db:6.1f}dB zcr={zc:.3f} "
           f"flat={flat:.3f} pitch={pitch:.2f} syl={syl:5.1f} -> {verdict}")
