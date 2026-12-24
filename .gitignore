@@ -1,0 +1,13 @@
+.DS_Store
+__pycache__/
+*.pyc
+*.bak
+*.bak-*
+.env
+.env.*
+# Voice model binaries / checkpoints are never committed — see voices/README.md
+voices/*
+!voices/README.md
+output/
+venv/
+venv-*/
